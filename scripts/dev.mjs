@@ -1,9 +1,12 @@
 import { context } from 'esbuild';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const distDir = resolve('dist');
 mkdirSync(distDir, { recursive: true });
+if (existsSync(resolve('public'))) {
+  cpSync(resolve('public'), distDir, { recursive: true });
+}
 
 const rawHtml = readFileSync(resolve('index.html'), 'utf8');
 const devHtml = rawHtml

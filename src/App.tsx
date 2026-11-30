@@ -16,8 +16,10 @@ import { QuizScreen } from './components/QuizScreen';
 import { UnlockCelebration } from './components/UnlockCelebration';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ParentDashboard } from './components/ParentDashboard';
+import { SplashScreen } from './components/SplashScreen';
 
 export const App: React.FC = () => {
+  const [showSplash, setShowSplash] = useState(true);
   const [state, setState] = useState<AppState>(() => loadAppState());
   const activeProfile = getActiveProfile(state);
 
@@ -138,8 +140,13 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleSplashFinish = useCallback(() => {
+    setShowSplash(false);
+  }, []);
+
   return (
     <div className="app-shell">
+      {showSplash && <SplashScreen onFinish={handleSplashFinish} durationMs={2500} />}
       <ProgressHeader
         profile={activeProfile}
         settings={state.settings}

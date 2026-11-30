@@ -2,8 +2,118 @@ import { MathQuestion, OPERATION_META } from '../types/math';
 
 class AudioEngine {
   private ctx: AudioContext | null = null;
+  private preferredVoice: SpeechSynthesisVoice | null = null;
   public soundEnabled = true;
   public ttsEnabled = true;
+
+  constructor() {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.pickBestFemaleVoice();
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+        this.pickBestFemaleVoice();
+      });
+    }
+  }
+
+  /**
+   * Selects the warmest, most human-sounding female English voice available
+   * across Android WebView, Windows, macOS, and Chrome/Edge.
+   */
+  private pickBestFemaleVoice(): SpeechSynthesisVoice | null {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return null;
+    }
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices || voices.length === 0) return null;
+
+    const english = voices.filter((v) =>
+      v.lang.toLowerCase().startsWith('en')
+    );
+    const pool = english.length > 0 ? english : voices;
+
+    const maleHints = [
+      'david',
+      'mark',
+      'george',
+      'guy',
+      'andrew',
+      'brian',
+      'daniel',
+      'alex',
+      'fred',
+      'ryan',
+      'christopher',
+      'eric',
+      'steffan',
+      'roger',
+      'male',
+    ];
+
+    const femaleHints = [
+      'aria',
+      'jenny',
+      'ava',
+      'emma',
+      'michelle',
+      'sonia',
+      'libby',
+      'clara',
+      'natasha',
+      'samantha',
+      'karen',
+      'moira',
+      'tessa',
+      'serena',
+      'fiona',
+      'victoria',
+      'zira',
+      'hazel',
+      'susan',
+      'female',
+      // Android Google TTS natural female voice codes
+      'sfg',
+      'tpf',
+      'iob',
+      'gba',
+      'rjs',
+    ];
+
+    const scoreVoice = (v: SpeechSynthesisVoice): number => {
+      const name = v.name.toLowerCase();
+      const uri = v.voiceURI.toLowerCase();
+      const combined = `${name} ${uri}`;
+      let score = 0;
+
+      // Strongly penalize male voices
+      if (maleHints.some((m) => combined.includes(m)) && !combined.includes('female')) {
+        score -= 100;
+      }
+
+      // Strongly prefer natural / neural / online human voices
+      if (combined.includes('natural')) score += 60;
+      if (combined.includes('neural')) score += 55;
+      if (combined.includes('online')) score += 35;
+      if (combined.includes('google us english')) score += 50;
+      if (combined.includes('google uk english female')) score += 52;
+      if (combined.includes('google')) score += 20;
+
+      // Prefer known warm female voices
+      if (femaleHints.some((f) => combined.includes(f))) {
+        score += 40;
+      }
+
+      // Slight preference for en-US / en-GB
+      const lang = v.lang.toLowerCase();
+      if (lang === 'en-us') score += 10;
+      else if (lang === 'en-gb') score += 8;
+
+      return score;
+    };
+
+    const sorted = [...pool].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    this.preferredVoice = sorted[0] ?? null;
+    return this.preferredVoice;
+  }
 
   private ensureContext(): AudioContext | null {
     if (!this.soundEnabled) return null;
@@ -88,10 +198,23 @@ class AudioEngine {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
+      const voice = this.preferredVoice ?? this.pickBestFemaleVoice();
       const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'en-US';
-      utter.rate = 0.94;
-      utter.pitch = 1.12;
+      if (voice) {
+        utter.voice = voice;
+        utter.lang = voice.lang;
+      } else {
+        utter.lang = 'en-US';
+      }
+
+      // Keep pitch natural (1.0) on neural/Google voices so they sound genuinely human
+      const isHighQualityVoice =
+        voice &&
+        /natural|neural|google|samantha|aria|jenny|ava|emma/i.test(voice.name);
+      utter.rate = isHighQualityVoice ? 0.96 : 0.92;
+      utter.pitch = isHighQualityVoice ? 1.0 : 1.06;
+      utter.volume = 1.0;
+
       window.speechSynthesis.speak(utter);
     } catch {
       // Ignore TTS failures in restricted environments
@@ -101,7 +224,7 @@ class AudioEngine {
   public speakEquation(question: MathQuestion, withAnswer: boolean): void {
     const opWord = OPERATION_META[question.operation].spoken;
     const text = withAnswer
-      ? `${question.a} ${opWord} ${question.b} equals ${question.answer}`
+      ? `${question.a} ${opWord} ${question.b}, equals ${question.answer}!`
       : `What is ${question.a} ${opWord} ${question.b}?`;
     this.speak(text);
   }
