@@ -28,13 +28,17 @@ interface SlateTextureSet {
   roughnessMap: THREE.CanvasTexture;
 }
 
-/**
- * Generates a coordinated PBR texture set (albedo, bump, roughness) for
- * rugged dark black slate rock — matching macro gemstone photography where
- * light glints off cleaved diagonal slate ridges and catches colored caustics.
- */
-function createSlateTextureSet(maxAnisotropy: number): SlateTextureSet {
-  const size = 512;
+// Cache the procedural slate offscreen canvases once per session so Replay &
+// Switch Style never re-rasterize hundreds of strata curves on the main thread
+let cachedSlateCanvases: {
+  color: HTMLCanvasElement;
+  bump: HTMLCanvasElement;
+  rough: HTMLCanvasElement;
+} | null = null;
+
+function getOrCreateSlateCanvases() {
+  if (cachedSlateCanvases) return cachedSlateCanvases;
+  const size = 384;
 
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = size;
@@ -58,17 +62,15 @@ function createSlateTextureSet(maxAnisotropy: number): SlateTextureSet {
   bCtx.fillStyle = '#505050';
   bCtx.fillRect(0, 0, size, size);
 
-  rCtx.fillStyle = '#c8c8c8'; // ~0.78 base roughness
+  rCtx.fillStyle = '#c8c8c8';
   rCtx.fillRect(0, 0, size, size);
 
-  // Seeded deterministic PRNG for consistent layered slate rock strata
   let seed = 4219;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
 
-  // Diagonal slate cleavage shelves and fractures
   const drawStrata = (
     ctx: CanvasRenderingContext2D,
     count: number,
@@ -79,93 +81,89 @@ function createSlateTextureSet(maxAnisotropy: number): SlateTextureSet {
     ctx.save();
     for (let i = 0; i < count; i++) {
       const yStart = rand() * size;
-      const slope = 42 + rand() * 56; // Diagonal rock grain like the reference photo
+      const slope = 32 + rand() * 44;
       const h = minWidth + rand() * (maxWidth - minWidth);
       const v = rand();
 
       ctx.strokeStyle = styleFn(v);
       ctx.lineWidth = h;
       ctx.beginPath();
-      ctx.moveTo(-40, yStart);
+      ctx.moveTo(-30, yStart);
       const midX = size * (0.3 + rand() * 0.4);
-      const midY = yStart + slope * 0.5 + (rand() - 0.5) * 26;
-      ctx.quadraticCurveTo(midX, midY, size + 40, yStart + slope);
+      const midY = yStart + slope * 0.5 + (rand() - 0.5) * 20;
+      ctx.quadraticCurveTo(midX, midY, size + 30, yStart + slope);
       ctx.stroke();
     }
     ctx.restore();
   };
 
-  // Layer 1: Broad cleaved slate plates
   drawStrata(
     cCtx,
-    65,
+    52,
     (v) => {
       const lum = Math.round(14 + v * 20);
       return `rgba(${lum}, ${lum + 2}, ${lum + 6}, 0.55)`;
     },
-    10,
-    34
+    8,
+    26
   );
   drawStrata(
     bCtx,
-    65,
+    52,
     (v) => {
       const lum = Math.round(45 + v * 165);
       return `rgba(${lum}, ${lum}, ${lum}, 0.52)`;
     },
-    8,
-    28
+    6,
+    22
   );
   drawStrata(
     rCtx,
-    65,
+    52,
     (v) => {
-      // Cleaved faces are smoother (lower roughness ~0.38), crevices rougher (~0.88)
       const lum = Math.round(96 + v * 130);
       return `rgba(${lum}, ${lum}, ${lum}, 0.5)`;
     },
-    8,
-    26
+    6,
+    20
   );
 
-  // Layer 2: Crisp fractured slate ridges (catch sharp studio highlights)
   drawStrata(
     cCtx,
-    140,
+    105,
     (v) => {
       const lum = v > 0.72 ? 42 : 8;
       return `rgba(${lum}, ${lum + 2}, ${lum + 5}, 0.42)`;
     },
-    1.5,
-    5.5
+    1.2,
+    4.2
   );
   drawStrata(
     bCtx,
-    140,
+    105,
     (v) => {
       const lum = v > 0.55 ? 235 : 22;
       return `rgba(${lum}, ${lum}, ${lum}, 0.48)`;
     },
-    1.5,
-    4.5
+    1.2,
+    3.6
   );
   drawStrata(
     rCtx,
-    110,
+    85,
     (v) => {
       const lum = v > 0.65 ? 85 : 230;
       return `rgba(${lum}, ${lum}, ${lum}, 0.45)`;
     },
-    1.5,
-    5
+    1.2,
+    4
   );
 
-  // Layer 3: Fine mineral grain & mica micro-flecks
-  for (let i = 0; i < 1800; i++) {
+  for (let i = 0; i < 1100; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const w = 1 + rand() * 3.5;
-    const h = 1 + rand() * 2;
+    const w = 1 + rand() * 3;
+    const h = 1 + rand() * 1.8;
     const bright = rand() > 0.82;
     cCtx.fillStyle = bright
       ? `rgba(75, 82, 96, ${0.14 + rand() * 0.18})`
@@ -183,7 +181,21 @@ function createSlateTextureSet(maxAnisotropy: number): SlateTextureSet {
     }
   }
 
-  const anisotropy = Math.min(8, maxAnisotropy || 1);
+  cachedSlateCanvases = {
+    color: colorCanvas,
+    bump: bumpCanvas,
+    rough: roughCanvas,
+  };
+  return cachedSlateCanvases;
+}
+
+/**
+ * Wraps the cached procedural black slate rock canvases into Three.js PBR
+ * textures (albedo, bump, roughness) for the current WebGLRenderer context.
+ */
+function createSlateTextureSet(maxAnisotropy: number): SlateTextureSet {
+  const { color, bump, rough } = getOrCreateSlateCanvases();
+  const anisotropy = Math.min(4, maxAnisotropy || 1);
 
   const configureTex = (
     canvas: HTMLCanvasElement,
@@ -202,9 +214,9 @@ function createSlateTextureSet(maxAnisotropy: number): SlateTextureSet {
   };
 
   return {
-    colorMap: configureTex(colorCanvas, true),
-    bumpMap: configureTex(bumpCanvas, false),
-    roughnessMap: configureTex(roughCanvas, false),
+    colorMap: configureTex(color, true),
+    bumpMap: configureTex(bump, false),
+    roughnessMap: configureTex(rough, false),
   };
 }
 
@@ -263,7 +275,7 @@ function createJewelStudioEnvironment(
   return envRT;
 }
 
-export const CrystalScene: React.FC<CrystalSceneProps> = ({
+export const CrystalScene: React.FC<CrystalSceneProps> = React.memo(({
   question,
   themeId,
   replayKey,
@@ -294,7 +306,9 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
       alpha: false,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Adaptive DPR cap: 1.5 on phones cuts GPU transmission fillrate by ~45% while staying crisp
+    const maxDpr = width < 640 ? 1.5 : 2;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
@@ -484,9 +498,16 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
       themeId === 'glass_crystals' || themeId === 'starry_gems';
 
     const onVisibilityChange = () => {
-      if (!document.hidden) {
-        // Flush accumulated delta when returning from background
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
         clock.getDelta();
+        if (!rafId) {
+          rafId = requestAnimationFrame(animate);
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -578,7 +599,8 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
                 item.labelSprite,
                 item.finalLabel,
                 true,
-                item.colorHex
+                item.colorHex,
+                plan.labelCache
               );
               onStepCount?.(item.stepIndex, plan.totalSteps);
             }
@@ -700,26 +722,22 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
     rafId = requestAnimationFrame(animate);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       domEl.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
 
-      scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material.dispose();
-          }
-        } else if (obj instanceof THREE.Sprite) {
-          const mat = obj.material as THREE.SpriteMaterial;
-          if (mat.map) mat.map.dispose();
-          mat.dispose();
-        }
+      // Cleanly dispose pooled plan geometries, textures, and per-item materials
+      plan.dispose();
+
+      // Dispose stage-owned geometries, materials, and textures
+      backdropGeom.dispose();
+      backdropMat.dispose();
+      bokehOrbs.forEach((b) => {
+        b.mesh.geometry.dispose();
+        (b.mesh.material as THREE.Material).dispose();
       });
       slateTextures.colorMap.dispose();
       slateTextures.bumpMap.dispose();
@@ -740,4 +758,6 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
       </div>
     </div>
   );
-};
+});
+
+export default CrystalScene;

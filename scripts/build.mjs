@@ -1,21 +1,27 @@
 import { build } from 'esbuild';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const distDir = resolve('dist');
-mkdirSync(distDir, { recursive: true });
+const assetsDir = resolve(distDir, 'assets');
+// Clean old hashed chunks so stale files never accumulate in dist/ or Android assets
+rmSync(assetsDir, { recursive: true, force: true });
+mkdirSync(assetsDir, { recursive: true });
 if (existsSync(resolve('public'))) {
   cpSync(resolve('public'), distDir, { recursive: true });
 }
 
 await build({
-  entryPoints: ['src/main.tsx'],
+  entryPoints: { app: 'src/main.tsx' },
   bundle: true,
+  splitting: true,
+  treeShaking: true,
   minify: true,
   sourcemap: false,
   format: 'esm',
   target: ['es2020'],
-  outfile: resolve(distDir, 'assets/app.js'),
+  outdir: assetsDir,
+  chunkNames: 'chunks/[name]-[hash]',
   jsx: 'automatic',
   define: {
     'process.env.NODE_ENV': '"production"',

@@ -21,12 +21,14 @@ const devHtml = rawHtml
 writeFileSync(resolve(distDir, 'index.html'), devHtml, 'utf8');
 
 const ctx = await context({
-  entryPoints: ['src/main.tsx'],
+  entryPoints: { app: 'src/main.tsx' },
   bundle: true,
+  splitting: true,
   sourcemap: true,
   format: 'esm',
   target: ['es2020'],
-  outfile: resolve(distDir, 'assets/app.js'),
+  outdir: resolve(distDir, 'assets'),
+  chunkNames: 'chunks/[name]-[hash]',
   jsx: 'automatic',
   define: {
     'process.env.NODE_ENV': '"development"',

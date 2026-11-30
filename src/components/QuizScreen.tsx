@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Palette, RotateCcw, Sparkles, Volume2 } from 'lucide-react';
 import {
   MathQuestion,
@@ -7,8 +7,10 @@ import {
   VisualThemeId,
 } from '../types/math';
 import { Numpad } from './Numpad';
-import { CrystalScene } from '../three/CrystalScene';
 import { audioEngine } from '../engine/audioEngine';
+
+// Lazy-load Three.js 3D scene so it doesn't block initial app cold launch on mobile
+const CrystalScene = lazy(() => import('../three/CrystalScene'));
 
 interface QuizScreenProps {
   question: MathQuestion;
@@ -38,12 +40,14 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   const [replayKey, setReplayKey] = useState(0);
   const [themeOffset, setThemeOffset] = useState(0);
   const [shake, setShake] = useState(false);
+  const completeTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
 
   const meta = OPERATION_META[question.operation];
   const activeThemeId: VisualThemeId =
     VISUAL_THEMES[(visualThemeIndex + themeOffset) % VISUAL_THEMES.length].id;
 
-  // Reset local state whenever a new question arrives
+  // Reset local state & clear pending timers whenever a new question arrives or unmounts
   useEffect(() => {
     setInput('');
     setFeedback('idle');
@@ -51,6 +55,16 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     setThemeOffset(0);
     setReplayKey(0);
     setShake(false);
+    return () => {
+      if (completeTimerRef.current !== null) {
+        window.clearTimeout(completeTimerRef.current);
+        completeTimerRef.current = null;
+      }
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+        shakeTimerRef.current = null;
+      }
+    };
   }, [question.id]);
 
   const handleDigit = useCallback(
@@ -83,7 +97,8 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
       setFeedback('correct');
 
       const firstTry = !hadWrongAttempt;
-      setTimeout(() => {
+      completeTimerRef.current = window.setTimeout(() => {
+        completeTimerRef.current = null;
         onComplete(firstTry);
       }, 1150);
     } else {
@@ -92,7 +107,13 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
       setHadWrongAttempt(true);
       setInput('');
       setShake(true);
-      setTimeout(() => setShake(false), 420);
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+      }
+      shakeTimerRef.current = window.setTimeout(() => {
+        shakeTimerRef.current = null;
+        setShake(false);
+      }, 420);
 
       if (feedback === 'explaining') {
         setReplayKey((k) => k + 1);
@@ -110,16 +131,16 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     audioEngine.speakEquation(question, true);
   }, [question]);
 
-  const handleReplay = () => {
+  const handleReplay = useCallback(() => {
     audioEngine.playTap();
     setReplayKey((k) => k + 1);
-  };
+  }, []);
 
-  const handleCycleTheme = () => {
+  const handleCycleTheme = useCallback(() => {
     audioEngine.playTap();
     setThemeOffset((o) => (o + 1) % VISUAL_THEMES.length);
     setReplayKey((k) => k + 1);
-  };
+  }, []);
 
   return (
     <main className="quiz-layout">
@@ -188,13 +209,21 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
         {/* 3D Visual Stage (shown immediately on wrong answer!) */}
         {feedback === 'explaining' && (
           <div className="three-card">
-            <CrystalScene
-              question={question}
-              themeId={activeThemeId}
-              replayKey={replayKey}
-              onStepCount={handleStepCount}
-              onAnimationComplete={handleAnimationComplete}
-            />
+            <Suspense
+              fallback={
+                <div className="crystal-stage-wrap">
+                  <div className="crystal-caption">✨ Loading 3D crystals...</div>
+                </div>
+              }
+            >
+              <CrystalScene
+                question={question}
+                themeId={activeThemeId}
+                replayKey={replayKey}
+                onStepCount={handleStepCount}
+                onAnimationComplete={handleAnimationComplete}
+              />
+            </Suspense>
             <div className="three-controls">
               <button
                 type="button"

@@ -31,6 +31,8 @@ export interface ScenePlan {
   mode: 'individual' | 'value_labeled';
   captionSteps: { phase1: string; phase2: string; phase3: string };
   cameraZ: number;
+  labelCache: Map<string, THREE.CanvasTexture>;
+  dispose: () => void;
 }
 
 const PALETTES: Record<
@@ -83,7 +85,9 @@ export function createLabelTexture(
   highlighted = false,
   gemColorHex?: number
 ): THREE.CanvasTexture {
-  const size = 512;
+  // 256x256 is 4x faster to rasterize and uses 4x less GPU RAM on phones
+  // while remaining razor-sharp inside mobile gem sprites
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -102,10 +106,10 @@ export function createLabelTexture(
     const grad = ctx.createRadialGradient(
       size / 2,
       size / 2,
-      18,
+      9,
       size / 2,
       size / 2,
-      185
+      92
     );
     grad.addColorStop(
       0,
@@ -118,18 +122,18 @@ export function createLabelTexture(
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(size / 2, size / 2, 190, 0, Math.PI * 2);
+    ctx.arc(size / 2, size / 2, 95, 0, Math.PI * 2);
     ctx.fill();
   }
 
   const fontSize =
     text.length >= 4
-      ? 168
+      ? 84
       : text.length === 3
-        ? 206
+        ? 103
         : text.length === 2
-          ? 254
-          : 304;
+          ? 127
+          : 152;
   ctx.font = `900 ${fontSize}px "Nunito", "Segoe UI", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -138,18 +142,18 @@ export function createLabelTexture(
 
   // Deep shadow for crisp 3D depth floating inside the clear crystal
   ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 8;
+  ctx.shadowBlur = 9;
+  ctx.shadowOffsetY = 4;
 
   // Extra-bold obsidian outline so the colored number pops cleanly through transparent glass
-  ctx.lineWidth = highlighted ? 44 : 40;
+  ctx.lineWidth = highlighted ? 22 : 20;
   ctx.strokeStyle = '#030712';
-  ctx.strokeText(text, size / 2, size / 2 + 8);
+  ctx.strokeText(text, size / 2, size / 2 + 4);
 
   // Secondary crisp inner rim for extra boldness
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
-  ctx.lineWidth = 10;
+  ctx.lineWidth = 5;
   ctx.strokeStyle = highlighted
     ? isWarmGoldGem
       ? '#0369a1'
@@ -157,7 +161,7 @@ export function createLabelTexture(
     : isWarmGoldGem
       ? '#1e1b4b'
       : '#7c2d12';
-  ctx.strokeText(text, size / 2, size / 2 + 8);
+  ctx.strokeText(text, size / 2, size / 2 + 4);
 
   // Bold, rich saturated vertical gradient fill
   const fillGrad = ctx.createLinearGradient(0, size * 0.22, 0, size * 0.78);
@@ -183,7 +187,7 @@ export function createLabelTexture(
     }
   }
   ctx.fillStyle = fillGrad;
-  ctx.fillText(text, size / 2, size / 2 + 8);
+  ctx.fillText(text, size / 2, size / 2 + 4);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -191,15 +195,35 @@ export function createLabelTexture(
   return texture;
 }
 
+export function getCachedLabelTexture(
+  cache: Map<string, THREE.CanvasTexture>,
+  text: string,
+  highlighted = false,
+  gemColorHex?: number
+): THREE.CanvasTexture {
+  const key = `${text}|${highlighted ? 1 : 0}|${gemColorHex ?? 0}`;
+  let tex = cache.get(key);
+  if (!tex) {
+    tex = createLabelTexture(text, highlighted, gemColorHex);
+    cache.set(key, tex);
+  }
+  return tex;
+}
+
 export function updateSpriteLabel(
   sprite: THREE.Sprite,
   text: string,
   highlighted = false,
-  gemColorHex?: number
+  gemColorHex?: number,
+  labelCache?: Map<string, THREE.CanvasTexture>
 ): void {
   const mat = sprite.material as THREE.SpriteMaterial;
-  if (mat.map) mat.map.dispose();
-  mat.map = createLabelTexture(text, highlighted, gemColorHex);
+  if (labelCache) {
+    mat.map = getCachedLabelTexture(labelCache, text, highlighted, gemColorHex);
+  } else {
+    if (mat.map) mat.map.dispose();
+    mat.map = createLabelTexture(text, highlighted, gemColorHex);
+  }
   mat.needsUpdate = true;
 }
 
@@ -527,7 +551,84 @@ function createMaterialForTheme(
   }
 }
 
+interface SceneResourcePool {
+  geomCache: Map<string, THREE.BufferGeometry>;
+  edgesCache: Map<string, THREE.EdgesGeometry>;
+  haloCache: Map<string, THREE.RingGeometry>;
+  glowCache: Map<string, THREE.CanvasTexture>;
+  labelCache: Map<string, THREE.CanvasTexture>;
+  extraGeoms: THREE.BufferGeometry[];
+}
+
+function createSceneResourcePool(): SceneResourcePool {
+  return {
+    geomCache: new Map(),
+    edgesCache: new Map(),
+    haloCache: new Map(),
+    glowCache: new Map(),
+    labelCache: new Map(),
+    extraGeoms: [],
+  };
+}
+
+function getPooledGeometry(
+  pool: SceneResourcePool,
+  theme: VisualThemeId,
+  radius: number
+): THREE.BufferGeometry {
+  const key = `${theme}|${radius.toFixed(3)}`;
+  let geom = pool.geomCache.get(key);
+  if (!geom) {
+    geom = createGeometryForTheme(theme, radius);
+    pool.geomCache.set(key, geom);
+  }
+  return geom;
+}
+
+function getPooledEdgesGeometry(
+  pool: SceneResourcePool,
+  theme: VisualThemeId,
+  radius: number,
+  baseGeom: THREE.BufferGeometry
+): THREE.EdgesGeometry {
+  const key = `${theme}|${radius.toFixed(3)}`;
+  let edges = pool.edgesCache.get(key);
+  if (!edges) {
+    edges = new THREE.EdgesGeometry(baseGeom, 14);
+    pool.edgesCache.set(key, edges);
+  }
+  return edges;
+}
+
+function getPooledHaloGeometry(
+  pool: SceneResourcePool,
+  radius: number
+): THREE.RingGeometry {
+  const key = radius.toFixed(3);
+  let halo = pool.haloCache.get(key);
+  if (!halo) {
+    halo = new THREE.RingGeometry(radius * 1.08, radius * 1.24, 32);
+    pool.haloCache.set(key, halo);
+  }
+  return halo;
+}
+
+function getPooledGlowTexture(
+  pool: SceneResourcePool,
+  colorHex: number,
+  inner: boolean
+): THREE.CanvasTexture {
+  const key = `${colorHex}|${inner ? 1 : 0}`;
+  let tex = pool.glowCache.get(key);
+  if (!tex) {
+    tex = createGlowTexture(colorHex, inner);
+    pool.glowCache.set(key, tex);
+  }
+  return tex;
+}
+
 function makeAnimatedItem(
+  pool: SceneResourcePool,
   theme: VisualThemeId,
   colorHex: number,
   radius: number,
@@ -540,16 +641,16 @@ function makeAnimatedItem(
   stepIndex: number
 ): AnimatedItem {
   const group = new THREE.Group();
-  const geom = createGeometryForTheme(theme, radius);
+  const geom = getPooledGeometry(pool, theme, radius);
   const mat = createMaterialForTheme(theme, colorHex);
   const mesh = new THREE.Mesh(geom, mat);
   group.add(mesh);
 
-  // Subtle crisp facet-edge highlights on oval brilliant-cut gemstones
+  // Subtle crisp facet-edge highlights on oval brilliant-cut gemstones (shared EdgesGeometry)
   const isFacetedGem = theme === 'glass_crystals' || theme === 'starry_gems';
   let edgeLines: THREE.LineSegments | undefined;
   if (isFacetedGem) {
-    const edgesGeom = new THREE.EdgesGeometry(geom, 14);
+    const edgesGeom = getPooledEdgesGeometry(pool, theme, radius, geom);
     const edgeColor = new THREE.Color(colorHex).lerp(
       new THREE.Color(0xffffff),
       0.55
@@ -565,11 +666,11 @@ function makeAnimatedItem(
     mesh.add(edgeLines);
   }
 
-  // Backlit inner colored ruby-heart glow inside the transparent gemstone
+  // Backlit inner colored ruby-heart glow (pooled per color)
   const innerGlowMat = new THREE.SpriteMaterial({
-    map: createGlowTexture(colorHex, true),
+    map: getPooledGlowTexture(pool, colorHex, true),
     transparent: true,
-    opacity: 0.44,
+    opacity: 0.22,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -581,11 +682,11 @@ function makeAnimatedItem(
   innerGlowSprite.renderOrder = 5;
   group.add(innerGlowSprite);
 
-  // Wide outer colored ruby/sapphire/emerald/yellow caustic bloom on the dark slate
+  // Wide outer colored ruby/sapphire/emerald/yellow caustic bloom (pooled per color)
   const glowMat = new THREE.SpriteMaterial({
-    map: createGlowTexture(colorHex, false),
+    map: getPooledGlowTexture(pool, colorHex, false),
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.52,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -597,8 +698,8 @@ function makeAnimatedItem(
   glowSprite.renderOrder = 2;
   group.add(glowSprite);
 
-  // Expanding golden sparkle ring halo that pulses when this object is counted!
-  const haloGeom = new THREE.RingGeometry(radius * 1.08, radius * 1.24, 40);
+  // Expanding golden sparkle ring halo (shared RingGeometry)
+  const haloGeom = getPooledHaloGeometry(pool, radius);
   const haloMat = new THREE.MeshBasicMaterial({
     color: 0xfde047,
     transparent: true,
@@ -613,9 +714,9 @@ function makeAnimatedItem(
   }
   group.add(haloMesh);
 
-  // Crisp 512x512 bold colored floating number centered INSIDE the transparent gemstone
+  // Crisp 256x256 bold colored floating number (pooled per text/color)
   const labelMat = new THREE.SpriteMaterial({
-    map: createLabelTexture(initialLabel, false, colorHex),
+    map: getCachedLabelTexture(pool.labelCache, initialLabel, false, colorHex),
     transparent: true,
     depthTest: false,
     depthWrite: false,
@@ -686,8 +787,74 @@ export function buildVisualPlan(
 ): ScenePlan {
   const { a, b, operation, answer } = question;
   const pal = PALETTES[theme];
+  const pool = createSceneResourcePool();
   const items: AnimatedItem[] = [];
   const trays: THREE.Mesh[] = [];
+
+  const addItem = (
+    colorHex: number,
+    radius: number,
+    initialLabel: string,
+    finalLabel: string,
+    startPos: THREE.Vector3,
+    midPos: THREE.Vector3,
+    endPos: THREE.Vector3,
+    role: AnimatedItem['role'],
+    stepIndex: number
+  ) => {
+    items.push(
+      makeAnimatedItem(
+        pool,
+        theme,
+        colorHex,
+        radius,
+        initialLabel,
+        finalLabel,
+        startPos,
+        midPos,
+        endPos,
+        role,
+        stepIndex
+      )
+    );
+  };
+
+  const makePlan = (
+    totalSteps: number,
+    mode: ScenePlan['mode'],
+    captionSteps: ScenePlan['captionSteps'],
+    cameraZ: number
+  ): ScenePlan => ({
+    items,
+    trays,
+    totalSteps,
+    mode,
+    captionSteps,
+    cameraZ,
+    labelCache: pool.labelCache,
+    dispose: () => {
+      // Dispose per-item materials cleanly (shared geometries & textures disposed once below)
+      items.forEach((it) => {
+        (it.mesh.material as THREE.Material).dispose();
+        if (it.edgeLines) {
+          (it.edgeLines.material as THREE.Material).dispose();
+        }
+        (it.innerGlowSprite.material as THREE.Material).dispose();
+        (it.glowSprite.material as THREE.Material).dispose();
+        (it.haloMesh.material as THREE.Material).dispose();
+        (it.labelSprite.material as THREE.Material).dispose();
+      });
+      trays.forEach((tray) => {
+        (tray.material as THREE.Material).dispose();
+      });
+      pool.geomCache.forEach((g) => g.dispose());
+      pool.edgesCache.forEach((g) => g.dispose());
+      pool.haloCache.forEach((g) => g.dispose());
+      pool.extraGeoms.forEach((g) => g.dispose());
+      pool.glowCache.forEach((t) => t.dispose());
+      pool.labelCache.forEach((t) => t.dispose());
+    },
+  });
 
   // ---------------------------------------------------------
   // 1. ADDITION
@@ -710,19 +877,16 @@ export function buildVisualPlan(
           0
         );
         const endPos = gridPosition(i, answer, maxCols, spacing, spacing);
-        items.push(
-          makeAnimatedItem(
-            theme,
-            pal.a,
-            radius,
-            String(i + 1),
-            String(i + 1),
-            leftPos.clone().add(new THREE.Vector3(-0.6, 2.8, -1.2)),
-            leftPos,
-            endPos,
-            'groupA',
-            i + 1
-          )
+        addItem(
+          pal.a,
+          radius,
+          String(i + 1),
+          String(i + 1),
+          leftPos.clone().add(new THREE.Vector3(-0.6, 2.8, -1.2)),
+          leftPos,
+          endPos,
+          'groupA',
+          i + 1
         );
       }
 
@@ -737,34 +901,29 @@ export function buildVisualPlan(
           0
         );
         const endPos = gridPosition(a + j, answer, maxCols, spacing, spacing);
-        items.push(
-          makeAnimatedItem(
-            theme,
-            pal.b,
-            radius,
-            String(j + 1),
-            String(a + j + 1),
-            rightPos.clone().add(new THREE.Vector3(0.6, 2.8, -1.2)),
-            rightPos,
-            endPos,
-            'groupB',
-            a + j + 1
-          )
+        addItem(
+          pal.b,
+          radius,
+          String(j + 1),
+          String(a + j + 1),
+          rightPos.clone().add(new THREE.Vector3(0.6, 2.8, -1.2)),
+          rightPos,
+          endPos,
+          'groupB',
+          a + j + 1
         );
       }
 
-      return {
-        items,
-        trays,
-        totalSteps: answer,
-        mode: 'individual',
-        captionSteps: {
+      return makePlan(
+        answer,
+        'individual',
+        {
           phase1: `${a} red + ${b} blue`,
           phase2: `Bring them together!`,
           phase3: `${a} + ${b} = ${answer}`,
         },
-        cameraZ: answer <= 10 ? 9.4 : 11.2,
-      };
+        answer <= 10 ? 9.4 : 11.2
+      );
     }
 
     // Large Addition: value-labeled glass orbs
@@ -772,61 +931,50 @@ export function buildVisualPlan(
     const right = new THREE.Vector3(2.4, 0.2, 0);
     const center = new THREE.Vector3(0, 0, 0);
 
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.a,
-        1.18,
-        String(a),
-        String(a),
-        left.clone().add(new THREE.Vector3(0, 2.6, 0)),
-        left,
-        new THREE.Vector3(-1.55, 0.95, 0),
-        'groupA',
-        1
-      )
+    addItem(
+      pal.a,
+      1.18,
+      String(a),
+      String(a),
+      left.clone().add(new THREE.Vector3(0, 2.6, 0)),
+      left,
+      new THREE.Vector3(-1.55, 0.95, 0),
+      'groupA',
+      1
     );
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.b,
-        1.18,
-        String(b),
-        String(b),
-        right.clone().add(new THREE.Vector3(0, 2.6, 0)),
-        right,
-        new THREE.Vector3(1.55, 0.95, 0),
-        'groupB',
-        2
-      )
+    addItem(
+      pal.b,
+      1.18,
+      String(b),
+      String(b),
+      right.clone().add(new THREE.Vector3(0, 2.6, 0)),
+      right,
+      new THREE.Vector3(1.55, 0.95, 0),
+      'groupB',
+      2
     );
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.result,
-        1.48,
-        String(answer),
-        String(answer),
-        center.clone().add(new THREE.Vector3(0, -3.5, 0)),
-        center.clone().add(new THREE.Vector3(0, -3.5, 0)),
-        new THREE.Vector3(0, -1.25, 0.4),
-        'result',
-        3
-      )
+    addItem(
+      pal.result,
+      1.48,
+      String(answer),
+      String(answer),
+      center.clone().add(new THREE.Vector3(0, -3.5, 0)),
+      center.clone().add(new THREE.Vector3(0, -3.5, 0)),
+      new THREE.Vector3(0, -1.25, 0.4),
+      'result',
+      3
     );
 
-    return {
-      items,
-      trays,
-      totalSteps: 3,
-      mode: 'value_labeled',
-      captionSteps: {
+    return makePlan(
+      3,
+      'value_labeled',
+      {
         phase1: `Start with ${a} and ${b}`,
         phase2: `Combine ${a} + ${b}`,
         phase3: `${a} + ${b} = ${answer}`,
       },
-      cameraZ: 9.5,
-    };
+      9.5
+    );
   }
 
   // ---------------------------------------------------------
@@ -845,92 +993,76 @@ export function buildVisualPlan(
           ? midPos.clone().add(new THREE.Vector3(0.4, 4.4, -2.5))
           : gridPosition(i, Math.max(1, answer), maxCols, spacing, spacing);
 
-        items.push(
-          makeAnimatedItem(
-            theme,
-            isRemoved ? pal.removed : pal.a,
-            radius,
-            String(i + 1),
-            isRemoved ? '−' : String(i + 1),
-            midPos.clone().add(new THREE.Vector3(0, 2.6, -1)),
-            midPos,
-            endPos,
-            isRemoved ? 'removed' : 'groupA',
-            isRemoved ? 0 : i + 1
-          )
+        addItem(
+          isRemoved ? pal.removed : pal.a,
+          radius,
+          String(i + 1),
+          isRemoved ? '−' : String(i + 1),
+          midPos.clone().add(new THREE.Vector3(0, 2.6, -1)),
+          midPos,
+          endPos,
+          isRemoved ? 'removed' : 'groupA',
+          isRemoved ? 0 : i + 1
         );
       }
 
-      return {
-        items,
-        trays,
-        totalSteps: answer,
-        mode: 'individual',
-        captionSteps: {
+      return makePlan(
+        answer,
+        'individual',
+        {
           phase1: `Start with ${a}`,
           phase2: `Take away ${b}!`,
           phase3: `${a} − ${b} = ${answer} left`,
         },
-        cameraZ: a <= 10 ? 9.4 : 11.2,
-      };
+        a <= 10 ? 9.4 : 11.2
+      );
     }
 
     // Large Subtraction
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.a,
-        1.28,
-        String(a),
-        String(a),
-        new THREE.Vector3(0, 2.8, 0),
-        new THREE.Vector3(0, 0.7, 0),
-        new THREE.Vector3(-2.0, 0.9, 0),
-        'groupA',
-        1
-      )
+    addItem(
+      pal.a,
+      1.28,
+      String(a),
+      String(a),
+      new THREE.Vector3(0, 2.8, 0),
+      new THREE.Vector3(0, 0.7, 0),
+      new THREE.Vector3(-2.0, 0.9, 0),
+      'groupA',
+      1
     );
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.removed,
-        0.96,
-        `-${b}`,
-        `-${b}`,
-        new THREE.Vector3(0, 0.7, 0),
-        new THREE.Vector3(2.2, 0.9, 0),
-        new THREE.Vector3(3.4, 3.8, -2),
-        'removed',
-        0
-      )
+    addItem(
+      pal.removed,
+      0.96,
+      `-${b}`,
+      `-${b}`,
+      new THREE.Vector3(0, 0.7, 0),
+      new THREE.Vector3(2.2, 0.9, 0),
+      new THREE.Vector3(3.4, 3.8, -2),
+      'removed',
+      0
     );
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.result,
-        1.48,
-        String(answer),
-        String(answer),
-        new THREE.Vector3(0, -3.5, 0),
-        new THREE.Vector3(0, -3.5, 0),
-        new THREE.Vector3(0, -1.0, 0.4),
-        'result',
-        2
-      )
+    addItem(
+      pal.result,
+      1.48,
+      String(answer),
+      String(answer),
+      new THREE.Vector3(0, -3.5, 0),
+      new THREE.Vector3(0, -3.5, 0),
+      new THREE.Vector3(0, -1.0, 0.4),
+      'result',
+      2
     );
 
-    return {
-      items,
-      trays,
-      totalSteps: 2,
-      mode: 'value_labeled',
-      captionSteps: {
+    return makePlan(
+      2,
+      'value_labeled',
+      {
         phase1: `Start with ${a}`,
         phase2: `Take away ${b}`,
         phase3: `${a} − ${b} = ${answer}`,
       },
-      cameraZ: 9.5,
-    };
+      9.5
+    );
   }
 
   // ---------------------------------------------------------
@@ -951,35 +1083,30 @@ export function buildVisualPlan(
           const y = ((a - 1) / 2 - r) * spacingY;
           const endPos = new THREE.Vector3(x, y, 0);
           const midPos = new THREE.Vector3(x * 1.18, y * 1.25, 0);
-          items.push(
-            makeAnimatedItem(
-              theme,
-              rowColor,
-              radius,
-              String(c + 1),
-              String(count),
-              new THREE.Vector3(x, y + 3.2, -1),
-              midPos,
-              endPos,
-              'groupA',
-              count
-            )
+          addItem(
+            rowColor,
+            radius,
+            String(c + 1),
+            String(count),
+            new THREE.Vector3(x, y + 3.2, -1),
+            midPos,
+            endPos,
+            'groupA',
+            count
           );
         }
       }
 
-      return {
-        items,
-        trays,
-        totalSteps: answer,
-        mode: 'individual',
-        captionSteps: {
+      return makePlan(
+        answer,
+        'individual',
+        {
           phase1: `${a} groups of ${b}`,
           phase2: `Line up the ${a} × ${b} grid!`,
           phase3: `${a} × ${b} = ${answer}`,
         },
-        cameraZ: answer <= 12 ? 10 : 12,
-      };
+        answer <= 12 ? 10 : 12
+      );
     }
 
     // Large Multiplication
@@ -988,48 +1115,40 @@ export function buildVisualPlan(
     const spacing = countOrbs <= 6 ? 1.68 : 1.38;
     for (let i = 0; i < countOrbs; i++) {
       const pos = gridPosition(i, countOrbs, 6, spacing, spacing, 0, 1.05);
-      items.push(
-        makeAnimatedItem(
-          theme,
-          pal.rows[i % pal.rows.length],
-          radius,
-          String(b),
-          String(b),
-          pos.clone().add(new THREE.Vector3(0, 2.8, -1)),
-          pos,
-          pos,
-          'groupA',
-          i + 1
-        )
+      addItem(
+        pal.rows[i % pal.rows.length],
+        radius,
+        String(b),
+        String(b),
+        pos.clone().add(new THREE.Vector3(0, 2.8, -1)),
+        pos,
+        pos,
+        'groupA',
+        i + 1
       );
     }
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.result,
-        1.38,
-        String(answer),
-        String(answer),
-        new THREE.Vector3(0, -3.5, 0),
-        new THREE.Vector3(0, -3.5, 0),
-        new THREE.Vector3(0, -1.65, 0.4),
-        'result',
-        countOrbs + 1
-      )
+    addItem(
+      pal.result,
+      1.38,
+      String(answer),
+      String(answer),
+      new THREE.Vector3(0, -3.5, 0),
+      new THREE.Vector3(0, -3.5, 0),
+      new THREE.Vector3(0, -1.65, 0.4),
+      'result',
+      countOrbs + 1
     );
 
-    return {
-      items,
-      trays,
-      totalSteps: countOrbs + 1,
-      mode: 'value_labeled',
-      captionSteps: {
+    return makePlan(
+      countOrbs + 1,
+      'value_labeled',
+      {
         phase1: `${a} groups of ${b}`,
         phase2: `Add ${b} together ${a} times!`,
         phase3: `${a} × ${b} = ${answer}`,
       },
-      cameraZ: 11.2,
-    };
+      11.2
+    );
   }
 
   // ---------------------------------------------------------
@@ -1039,11 +1158,13 @@ export function buildVisualPlan(
     const trayCount = b;
     const traySpacing = trayCount <= 4 ? 2.45 : 1.92;
     const trayRadius = trayCount <= 4 ? 0.96 : 0.78;
+    // Share a single TorusGeometry across all division trays
+    const sharedRingGeom = new THREE.TorusGeometry(trayRadius, 0.1, 16, 44);
+    pool.extraGeoms.push(sharedRingGeom);
 
     for (let t = 0; t < trayCount; t++) {
       const tx = (t - (trayCount - 1) / 2) * traySpacing;
       const ringColor = new THREE.Color(pal.rows[t % pal.rows.length]);
-      const ringGeom = new THREE.TorusGeometry(trayRadius, 0.1, 20, 56);
       const ringMat = new THREE.MeshPhysicalMaterial({
         color: ringColor.clone().lerp(new THREE.Color(0xffffff), 0.25),
         attenuationColor: ringColor,
@@ -1056,7 +1177,7 @@ export function buildVisualPlan(
         transparent: true,
         opacity: 1.0,
       });
-      const ring = new THREE.Mesh(ringGeom, ringMat);
+      const ring = new THREE.Mesh(sharedRingGeom, ringMat);
       ring.rotation.x = Math.PI / 2.2;
       ring.position.set(tx, -1.35, 0);
       trays.push(ring);
@@ -1087,50 +1208,42 @@ export function buildVisualPlan(
         1.85
       );
 
-      items.push(
-        makeAnimatedItem(
-          theme,
-          pal.rows[trayIdx % pal.rows.length],
-          radius,
-          String(i + 1),
-          String(slotInTray + 1),
-          topPos.clone().add(new THREE.Vector3(0, 2.2, -1)),
-          topPos,
-          localPos,
-          trayIdx === 0 ? 'groupA' : 'groupB',
-          trayIdx === 0 ? slotInTray + 1 : 0
-        )
+      addItem(
+        pal.rows[trayIdx % pal.rows.length],
+        radius,
+        String(i + 1),
+        String(slotInTray + 1),
+        topPos.clone().add(new THREE.Vector3(0, 2.2, -1)),
+        topPos,
+        localPos,
+        trayIdx === 0 ? 'groupA' : 'groupB',
+        trayIdx === 0 ? slotInTray + 1 : 0
       );
     }
 
-    return {
-      items,
-      trays,
-      totalSteps: answer,
-      mode: 'individual',
-      captionSteps: {
+    return makePlan(
+      answer,
+      'individual',
+      {
         phase1: `Share ${a} equally into ${b} groups`,
         phase2: `Deal 1 by 1 into each ring!`,
         phase3: `${a} ÷ ${b} = ${answer} in each group`,
       },
-      cameraZ: trayCount <= 4 ? 10.5 : 12.2,
-    };
+      trayCount <= 4 ? 10.5 : 12.2
+    );
   }
 
   // Large Division
-  items.push(
-    makeAnimatedItem(
-      theme,
-      pal.a,
-      1.22,
-      String(a),
-      String(a),
-      new THREE.Vector3(0, 3.0, 0),
-      new THREE.Vector3(0, 1.55, 0),
-      new THREE.Vector3(0, 1.65, 0),
-      'groupA',
-      1
-    )
+  addItem(
+    pal.a,
+    1.22,
+    String(a),
+    String(a),
+    new THREE.Vector3(0, 3.0, 0),
+    new THREE.Vector3(0, 1.55, 0),
+    new THREE.Vector3(0, 1.65, 0),
+    'groupA',
+    1
   );
 
   const countGroups = Math.min(b, 12);
@@ -1138,32 +1251,27 @@ export function buildVisualPlan(
   const gSpacing = countGroups <= 6 ? 1.68 : 1.34;
   for (let i = 0; i < countGroups; i++) {
     const pos = gridPosition(i, countGroups, 6, gSpacing, gSpacing, 0, -1.1);
-    items.push(
-      makeAnimatedItem(
-        theme,
-        pal.rows[i % pal.rows.length],
-        gRadius,
-        String(answer),
-        String(answer),
-        new THREE.Vector3(0, 1.55, 0),
-        new THREE.Vector3(0, 1.55, 0),
-        pos,
-        'result',
-        i + 2
-      )
+    addItem(
+      pal.rows[i % pal.rows.length],
+      gRadius,
+      String(answer),
+      String(answer),
+      new THREE.Vector3(0, 1.55, 0),
+      new THREE.Vector3(0, 1.55, 0),
+      pos,
+      'result',
+      i + 2
     );
   }
 
-  return {
-    items,
-    trays,
-    totalSteps: countGroups + 1,
-    mode: 'value_labeled',
-    captionSteps: {
+  return makePlan(
+    countGroups + 1,
+    'value_labeled',
+    {
       phase1: `Split ${a} into ${b} equal groups`,
       phase2: `Each group gets ${answer}!`,
       phase3: `${a} ÷ ${b} = ${answer}`,
     },
-    cameraZ: 11.2,
-  };
+    11.2
+  );
 }

@@ -11,7 +11,7 @@ interface NumpadProps {
 
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
-export const Numpad: React.FC<NumpadProps> = ({
+export const Numpad: React.FC<NumpadProps> = React.memo(({
   value,
   disabled = false,
   onDigit,
@@ -74,4 +74,4 @@ export const Numpad: React.FC<NumpadProps> = ({
       </button>
     </div>
   );
-};
+});
