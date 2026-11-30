@@ -4,6 +4,7 @@ import { MathQuestion, VisualThemeId } from '../types/math';
 export interface AnimatedItem {
   group: THREE.Group;
   mesh: THREE.Mesh;
+  edgeLines?: THREE.LineSegments;
   colorHex: number;
   innerGlowSprite: THREE.Sprite;
   glowSprite: THREE.Sprite;
@@ -37,11 +38,11 @@ const PALETTES: Record<
   { a: number; b: number; removed: number; result: number; rows: number[] }
 > = {
   glass_crystals: {
-    a: 0xdc0a2d, // deep fiery ruby red
-    b: 0x0a58ff, // deep royal sapphire blue
+    a: 0xd10024, // deep pigeon-blood ruby red
+    b: 0x0048e8, // deep royal sapphire blue
     removed: 0x64748b,
     result: 0xf59e0b, // golden citrine
-    rows: [0xdc0a2d, 0x0a58ff, 0x059669, 0xf59e0b, 0x7c3aed, 0xe11d74],
+    rows: [0xd10024, 0x0048e8, 0x009e5c, 0xf59e0b, 0x7c22e8, 0xe11d74],
   },
   jelly_cubes: {
     a: 0xe11d48,
@@ -79,7 +80,8 @@ const PALETTES: Record<
  */
 export function createLabelTexture(
   text: string,
-  highlighted = false
+  highlighted = false,
+  gemColorHex?: number
 ): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -89,51 +91,102 @@ export function createLabelTexture(
 
   ctx.clearRect(0, 0, size, size);
 
-  // Subtle bright glow only when highlighted (keeps glass crystal-clear!)
+  // Detect if the gem itself is yellow/gold so the bold number color always contrasts sharply
+  const isWarmGoldGem =
+    gemColorHex === 0xf59e0b ||
+    gemColorHex === 0xeab308 ||
+    gemColorHex === 0xfbbf24;
+
+  // Subtle radial pop only when highlighted (keeps the crystal glass ultra-clear!)
   if (highlighted) {
     const grad = ctx.createRadialGradient(
       size / 2,
       size / 2,
-      20,
+      18,
       size / 2,
       size / 2,
-      195
+      185
     );
-    grad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
-    grad.addColorStop(0.5, 'rgba(254, 240, 138, 0.45)');
-    grad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+    grad.addColorStop(
+      0,
+      isWarmGoldGem ? 'rgba(56, 189, 248, 0.55)' : 'rgba(255, 215, 0, 0.58)'
+    );
+    grad.addColorStop(
+      0.55,
+      isWarmGoldGem ? 'rgba(14, 165, 233, 0.22)' : 'rgba(249, 115, 22, 0.22)'
+    );
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(size / 2, size / 2, 200, 0, Math.PI * 2);
+    ctx.arc(size / 2, size / 2, 190, 0, Math.PI * 2);
     ctx.fill();
   }
 
   const fontSize =
-    text.length >= 4 ? 156 : text.length === 3 ? 192 : text.length === 2 ? 236 : 284;
+    text.length >= 4
+      ? 168
+      : text.length === 3
+        ? 206
+        : text.length === 2
+          ? 254
+          : 304;
   ctx.font = `900 ${fontSize}px "Nunito", "Segoe UI", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
-  // Soft outer drop shadow for depth inside the glass
-  ctx.shadowColor = highlighted
-    ? 'rgba(180, 83, 9, 0.65)'
-    : 'rgba(15, 23, 42, 0.55)';
-  ctx.shadowBlur = 16;
-  ctx.shadowOffsetY = 6;
+  // Deep shadow for crisp 3D depth floating inside the clear crystal
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 8;
 
-  // Thick high-contrast outline so numbers pop cleanly against any glass color
-  ctx.lineWidth = highlighted ? 34 : 30;
-  ctx.strokeStyle = highlighted ? '#1e1b4b' : '#0f172a';
+  // Extra-bold obsidian outline so the colored number pops cleanly through transparent glass
+  ctx.lineWidth = highlighted ? 44 : 40;
+  ctx.strokeStyle = '#030712';
   ctx.strokeText(text, size / 2, size / 2 + 8);
 
-  // Crisp luminous inner fill
+  // Secondary crisp inner rim for extra boldness
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
-  ctx.fillStyle = highlighted ? '#fef08a' : '#ffffff';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = highlighted
+    ? isWarmGoldGem
+      ? '#0369a1'
+      : '#b45309'
+    : isWarmGoldGem
+      ? '#1e1b4b'
+      : '#7c2d12';
+  ctx.strokeText(text, size / 2, size / 2 + 8);
+
+  // Bold, rich saturated vertical gradient fill
+  const fillGrad = ctx.createLinearGradient(0, size * 0.22, 0, size * 0.78);
+  if (isWarmGoldGem) {
+    if (highlighted) {
+      fillGrad.addColorStop(0, '#e0f2fe');
+      fillGrad.addColorStop(0.45, '#38bdf8');
+      fillGrad.addColorStop(1, '#0284c7');
+    } else {
+      fillGrad.addColorStop(0, '#a5f3fc');
+      fillGrad.addColorStop(0.5, '#06b6d4');
+      fillGrad.addColorStop(1, '#0369a1');
+    }
+  } else {
+    if (highlighted) {
+      fillGrad.addColorStop(0, '#fffbeb');
+      fillGrad.addColorStop(0.42, '#fde047');
+      fillGrad.addColorStop(1, '#f97316');
+    } else {
+      fillGrad.addColorStop(0, '#fef08a');
+      fillGrad.addColorStop(0.5, '#facc15');
+      fillGrad.addColorStop(1, '#ea580c');
+    }
+  }
+  ctx.fillStyle = fillGrad;
   ctx.fillText(text, size / 2, size / 2 + 8);
 
   const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
 }
@@ -141,11 +194,12 @@ export function createLabelTexture(
 export function updateSpriteLabel(
   sprite: THREE.Sprite,
   text: string,
-  highlighted = false
+  highlighted = false,
+  gemColorHex?: number
 ): void {
   const mat = sprite.material as THREE.SpriteMaterial;
   if (mat.map) mat.map.dispose();
-  mat.map = createLabelTexture(text, highlighted);
+  mat.map = createLabelTexture(text, highlighted, gemColorHex);
   mat.needsUpdate = true;
 }
 
@@ -157,42 +211,178 @@ function createGlowTexture(colorHex: number, inner = false): THREE.CanvasTexture
   const ctx = canvas.getContext('2d')!;
 
   const c = new THREE.Color(colorHex);
-  const bright = c.clone().lerp(new THREE.Color(0xffffff), inner ? 0.32 : 0.1);
+  const bright = c.clone().lerp(new THREE.Color(0xffffff), inner ? 0.35 : 0.14);
+  const deep = c.clone().multiplyScalar(0.75);
   const r = Math.round(c.r * 255);
   const g = Math.round(c.g * 255);
   const b = Math.round(c.b * 255);
   const br = Math.round(bright.r * 255);
   const bg = Math.round(bright.g * 255);
   const bb = Math.round(bright.b * 255);
+  const dr = Math.round(deep.r * 255);
+  const dg = Math.round(deep.g * 255);
+  const db = Math.round(deep.b * 255);
 
-  const grad = ctx.createRadialGradient(
-    size / 2,
-    size / 2,
-    4,
-    size / 2,
-    size / 2,
-    size / 2
-  );
+  const cx = size / 2;
+  const cy = size / 2;
+  const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, size / 2);
+
   if (inner) {
-    // Rich ruby-like inner backlit heart glow
-    grad.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0.85)`);
-    grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.45)`);
-    grad.addColorStop(0.8, `rgba(${r}, ${g}, ${b}, 0.1)`);
-    grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    // Faceted ruby-heart internal fire glow
+    grad.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0.82)`);
+    grad.addColorStop(0.38, `rgba(${r}, ${g}, ${b}, 0.48)`);
+    grad.addColorStop(0.75, `rgba(${dr}, ${dg}, ${db}, 0.12)`);
+    grad.addColorStop(1, `rgba(${dr}, ${dg}, ${db}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle internal facet rays (mimics pavilion light return)
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate(Math.PI / 4);
+      const rayGrad = ctx.createLinearGradient(0, 0, size * 0.42, 0);
+      rayGrad.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0.24)`);
+      rayGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+      ctx.fillStyle = rayGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(size * 0.42, -10);
+      ctx.lineTo(size * 0.42, 10);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   } else {
-    // Wide atmospheric colored bloom halo around the glass ball
-    grad.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0.72)`);
-    grad.addColorStop(0.35, `rgba(${r}, ${g}, ${b}, 0.42)`);
-    grad.addColorStop(0.7, `rgba(${r}, ${g}, ${b}, 0.14)`);
-    grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    // Wide ruby/sapphire/emerald caustic pool cast onto the dark slate rock
+    grad.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0.68)`);
+    grad.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.38)`);
+    grad.addColorStop(0.68, `rgba(${dr}, ${dg}, ${db}, 0.12)`);
+    grad.addColorStop(1, `rgba(${dr}, ${dg}, ${db}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle faceted caustic streaks around the pool
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let i = 0; i < 12; i++) {
+      ctx.rotate((Math.PI * 2) / 12);
+      const cGrad = ctx.createLinearGradient(12, 0, size * 0.46, 0);
+      cGrad.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0.16)`);
+      cGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.08)`);
+      cGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+      ctx.fillStyle = cGrad;
+      ctx.beginPath();
+      ctx.moveTo(12, -3);
+      ctx.lineTo(size * 0.46, -14);
+      ctx.lineTo(size * 0.46, 14);
+      ctx.lineTo(12, 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Custom BufferGeometry for an authentic oval brilliant-cut gemstone
+ * (flat oval table, interlocking triangular star & kite bezel crown facets,
+ * thin girdle, and faceted pavilion tapering to a culet).
+ * Converted to non-indexed with per-facet flat normals so studio lights
+ * flash razor-sharp white crown highlights and fiery deep internal reflections.
+ */
+function createOvalBrilliantGemGeometry(radius: number): THREE.BufferGeometry {
+  const segments = 16;
+  const rx = radius * 1.24; // Classic ~1.35:1 oval gemstone aspect ratio
+  const ry = radius * 0.91;
+  const depth = radius * 0.96;
+
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  const pushVertex = (x: number, y: number, z: number): number => {
+    const idx = positions.length / 3;
+    positions.push(x, y, z);
+    return idx;
+  };
+
+  const addRing = (
+    scaleX: number,
+    scaleY: number,
+    z: number,
+    phaseOffset: number
+  ): number[] => {
+    const ring: number[] = [];
+    for (let i = 0; i < segments; i++) {
+      const theta = (i / segments) * Math.PI * 2 + phaseOffset;
+      ring.push(
+        pushVertex(
+          Math.cos(theta) * rx * scaleX,
+          Math.sin(theta) * ry * scaleY,
+          z
+        )
+      );
+    }
+    return ring;
+  };
+
+  const halfStep = Math.PI / segments;
+
+  // Front (+Z) to Back (-Z) rings
+  const tableCenter = pushVertex(0, 0, depth * 0.42);
+  const tableRing = addRing(0.56, 0.54, depth * 0.42, 0);
+  const starRing = addRing(0.83, 0.82, depth * 0.25, halfStep);
+  const girdleFront = addRing(1.0, 1.0, depth * 0.045, 0);
+  const girdleBack = addRing(1.0, 1.0, -depth * 0.045, 0);
+  const pavilionRing = addRing(0.58, 0.56, -depth * 0.36, halfStep);
+  const culet = pushVertex(0, 0, -depth * 0.74);
+
+  for (let i = 0; i < segments; i++) {
+    const next = (i + 1) % segments;
+
+    // 1. Flat oval table (+Z outward normal)
+    indices.push(tableCenter, tableRing[i], tableRing[next]);
+
+    // 2. Crown star & upper bezel facets (interlocking triangles)
+    indices.push(tableRing[i], starRing[i], tableRing[next]);
+    indices.push(tableRing[next], starRing[i], starRing[next]);
+
+    // 3. Lower crown bezel & upper girdle facets
+    indices.push(starRing[i], girdleFront[i], girdleFront[next]);
+    indices.push(starRing[i], girdleFront[next], starRing[next]);
+
+    // 4. Thin crisp girdle edge band
+    indices.push(girdleFront[i], girdleBack[i], girdleBack[next]);
+    indices.push(girdleFront[i], girdleBack[next], girdleFront[next]);
+
+    // 5. Upper pavilion facets (gives deep internal geometric refraction)
+    indices.push(girdleBack[i], pavilionRing[i], girdleBack[next]);
+    indices.push(girdleBack[next], pavilionRing[i], pavilionRing[next]);
+
+    // 6. Lower pavilion facets tapering to culet
+    indices.push(pavilionRing[i], culet, pavilionRing[next]);
+  }
+
+  const indexed = new THREE.BufferGeometry();
+  indexed.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(positions, 3)
+  );
+  indexed.setIndex(indices);
+
+  // Convert to non-indexed so every single facet gets crisp, independent flat normals
+  const faceted = indexed.toNonIndexed();
+  indexed.dispose();
+  faceted.computeVertexNormals();
+  faceted.computeBoundingBox();
+  faceted.computeBoundingSphere();
+
+  return faceted;
 }
 
 function createGeometryForTheme(
@@ -201,8 +391,8 @@ function createGeometryForTheme(
 ): THREE.BufferGeometry {
   switch (theme) {
     case 'glass_crystals':
-      // Smooth crystal glass ball with deep ruby/sapphire/emerald/yellow transparency
-      return new THREE.SphereGeometry(radius, 48, 48);
+      // Authentic oval brilliant-cut ruby/sapphire/emerald gemstone
+      return createOvalBrilliantGemGeometry(radius);
     case 'jelly_cubes':
       return new THREE.BoxGeometry(
         radius * 1.56,
@@ -215,7 +405,7 @@ function createGeometryForTheme(
     case 'candy_orbs':
       return new THREE.SphereGeometry(radius, 44, 44);
     case 'starry_gems':
-      return new THREE.OctahedronGeometry(radius * 1.14, 0);
+      return createOvalBrilliantGemGeometry(radius * 1.04);
     case 'pastel_balloons':
       return new THREE.SphereGeometry(radius * 1.04, 44, 44);
   }
@@ -226,45 +416,48 @@ function createMaterialForTheme(
   colorHex: number
 ): THREE.MeshPhysicalMaterial {
   const tint = new THREE.Color(colorHex);
-  const crystalTint = tint.clone().lerp(new THREE.Color(0xffffff), 0.22);
+  // Keep surface albedo very light so physical transmission + optical attenuation
+  // create crystal-clear see-through ruby/sapphire/emerald glass without cloudiness!
+  const clearSurfaceTint = tint.clone().lerp(new THREE.Color(0xffffff), 0.64);
 
   switch (theme) {
     case 'glass_crystals':
       return new THREE.MeshPhysicalMaterial({
-        color: crystalTint,
+        color: clearSurfaceTint,
         attenuationColor: tint,
-        attenuationDistance: 1.65,
-        transmission: 0.94,
-        thickness: 1.55,
-        ior: 1.65,
-        roughness: 0.015,
+        attenuationDistance: 1.55,
+        transmission: 0.985,
+        thickness: 1.35,
+        ior: 1.77, // Real ruby/sapphire corundum refractive index
+        roughness: 0.008,
         metalness: 0.0,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.01,
+        clearcoatRoughness: 0.006,
         reflectivity: 1.0,
-        envMapIntensity: 3.1,
+        envMapIntensity: 3.2,
         specularIntensity: 1.0,
         specularColor: new THREE.Color(0xffffff),
+        flatShading: true,
         emissive: tint,
-        emissiveIntensity: 0.16, // Soft dim inner jewel glow
+        emissiveIntensity: 0.07, // Low surface emissive keeps glass crystal-clear!
         transparent: true,
         opacity: 1.0,
       });
 
     case 'jelly_cubes':
       return new THREE.MeshPhysicalMaterial({
-        color: crystalTint,
+        color: clearSurfaceTint,
         attenuationColor: tint,
-        attenuationDistance: 1.85,
-        transmission: 0.93,
-        thickness: 1.25,
+        attenuationDistance: 1.9,
+        transmission: 0.97,
+        thickness: 1.1,
         ior: 1.5,
-        roughness: 0.03,
+        roughness: 0.015,
         metalness: 0.0,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.02,
+        clearcoatRoughness: 0.01,
         emissive: tint,
-        emissiveIntensity: 0.16,
+        emissiveIntensity: 0.07,
         envMapIntensity: 2.6,
         transparent: true,
         opacity: 1.0,
@@ -272,19 +465,19 @@ function createMaterialForTheme(
 
     case 'candy_orbs':
       return new THREE.MeshPhysicalMaterial({
-        color: crystalTint,
+        color: clearSurfaceTint,
         attenuationColor: tint,
-        attenuationDistance: 1.7,
-        transmission: 0.93,
-        thickness: 1.45,
+        attenuationDistance: 1.75,
+        transmission: 0.975,
+        thickness: 1.25,
         ior: 1.62,
-        roughness: 0.015,
+        roughness: 0.01,
         metalness: 0.0,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.01,
+        clearcoatRoughness: 0.008,
         emissive: tint,
-        emissiveIntensity: 0.16,
-        iridescence: 0.35,
+        emissiveIntensity: 0.07,
+        iridescence: 0.3,
         iridescenceIOR: 1.38,
         envMapIntensity: 2.9,
         transparent: true,
@@ -293,41 +486,41 @@ function createMaterialForTheme(
 
     case 'starry_gems':
       return new THREE.MeshPhysicalMaterial({
-        color: crystalTint,
+        color: clearSurfaceTint,
         attenuationColor: tint,
-        attenuationDistance: 1.65,
-        transmission: 0.92,
-        thickness: 1.4,
-        ior: 1.72,
-        roughness: 0.02,
-        metalness: 0.02,
+        attenuationDistance: 1.5,
+        transmission: 0.985,
+        thickness: 1.35,
+        ior: 1.8,
+        roughness: 0.008,
+        metalness: 0.0,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.01,
+        clearcoatRoughness: 0.006,
         flatShading: true,
         emissive: tint,
-        emissiveIntensity: 0.18,
-        envMapIntensity: 3.0,
+        emissiveIntensity: 0.08,
+        envMapIntensity: 3.3,
         transparent: true,
         opacity: 1.0,
       });
 
     case 'pastel_balloons':
       return new THREE.MeshPhysicalMaterial({
-        color: tint.clone().lerp(new THREE.Color(0xffffff), 0.35),
+        color: tint.clone().lerp(new THREE.Color(0xffffff), 0.72),
         attenuationColor: tint,
-        attenuationDistance: 2.6,
-        transmission: 0.95,
-        thickness: 0.85,
+        attenuationDistance: 2.4,
+        transmission: 0.98,
+        thickness: 0.75,
         ior: 1.38,
-        roughness: 0.015,
+        roughness: 0.01,
         metalness: 0.0,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.01,
+        clearcoatRoughness: 0.008,
         emissive: tint,
-        emissiveIntensity: 0.14,
-        iridescence: 0.8,
+        emissiveIntensity: 0.06,
+        iridescence: 0.7,
         iridescenceIOR: 1.33,
-        envMapIntensity: 2.5,
+        envMapIntensity: 2.6,
         transparent: true,
         opacity: 1.0,
       });
@@ -352,38 +545,60 @@ function makeAnimatedItem(
   const mesh = new THREE.Mesh(geom, mat);
   group.add(mesh);
 
-  // Backlit inner colored ruby-heart glow inside the transparent glass ball
+  // Subtle crisp facet-edge highlights on oval brilliant-cut gemstones
+  const isFacetedGem = theme === 'glass_crystals' || theme === 'starry_gems';
+  let edgeLines: THREE.LineSegments | undefined;
+  if (isFacetedGem) {
+    const edgesGeom = new THREE.EdgesGeometry(geom, 14);
+    const edgeColor = new THREE.Color(colorHex).lerp(
+      new THREE.Color(0xffffff),
+      0.55
+    );
+    const edgesMat = new THREE.LineBasicMaterial({
+      color: edgeColor,
+      transparent: true,
+      opacity: 0.26,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    edgeLines = new THREE.LineSegments(edgesGeom, edgesMat);
+    mesh.add(edgeLines);
+  }
+
+  // Backlit inner colored ruby-heart glow inside the transparent gemstone
   const innerGlowMat = new THREE.SpriteMaterial({
     map: createGlowTexture(colorHex, true),
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.44,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const innerGlowSprite = new THREE.Sprite(innerGlowMat);
-  const innerSize = radius * 1.72;
-  innerGlowSprite.scale.set(innerSize, innerSize, 1);
-  innerGlowSprite.position.set(0, 0, -radius * 0.08);
+  const innerScaleX = isFacetedGem ? radius * 2.05 : radius * 1.72;
+  const innerScaleY = isFacetedGem ? radius * 1.55 : radius * 1.72;
+  innerGlowSprite.scale.set(innerScaleX, innerScaleY, 1);
+  innerGlowSprite.position.set(0, 0, -radius * 0.12);
   innerGlowSprite.renderOrder = 5;
   group.add(innerGlowSprite);
 
-  // Wide outer colored ruby/sapphire/emerald/yellow bloom aura
+  // Wide outer colored ruby/sapphire/emerald/yellow caustic bloom on the dark slate
   const glowMat = new THREE.SpriteMaterial({
     map: createGlowTexture(colorHex, false),
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.58,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const glowSprite = new THREE.Sprite(glowMat);
-  const glowSize = radius * 3.45;
-  glowSprite.scale.set(glowSize, glowSize, 1);
-  glowSprite.position.set(0, 0, -radius * 0.45);
+  const glowScaleX = isFacetedGem ? radius * 3.85 : radius * 3.45;
+  const glowScaleY = isFacetedGem ? radius * 3.05 : radius * 3.45;
+  glowSprite.scale.set(glowScaleX, glowScaleY, 1);
+  glowSprite.position.set(0, -radius * 0.18, -radius * 0.55);
   glowSprite.renderOrder = 2;
   group.add(glowSprite);
 
   // Expanding golden sparkle ring halo that pulses when this object is counted!
-  const haloGeom = new THREE.RingGeometry(radius * 1.05, radius * 1.22, 40);
+  const haloGeom = new THREE.RingGeometry(radius * 1.08, radius * 1.24, 40);
   const haloMat = new THREE.MeshBasicMaterial({
     color: 0xfde047,
     transparent: true,
@@ -393,19 +608,22 @@ function makeAnimatedItem(
     depthWrite: false,
   });
   const haloMesh = new THREE.Mesh(haloGeom, haloMat);
+  if (isFacetedGem) {
+    haloMesh.scale.set(1.22, 0.92, 1);
+  }
   group.add(haloMesh);
 
-  // Crisp 512x512 floating number centered INSIDE the transparent glass ball
+  // Crisp 512x512 bold colored floating number centered INSIDE the transparent gemstone
   const labelMat = new THREE.SpriteMaterial({
-    map: createLabelTexture(initialLabel, false),
+    map: createLabelTexture(initialLabel, false, colorHex),
     transparent: true,
     depthTest: false,
     depthWrite: false,
   });
   const labelSprite = new THREE.Sprite(labelMat);
-  const spriteSize = radius * 1.58;
+  const spriteSize = radius * 1.54;
   labelSprite.scale.set(spriteSize, spriteSize, 1);
-  labelSprite.position.set(0, 0, radius * 0.22);
+  labelSprite.position.set(0, 0, radius * 0.44);
   labelSprite.renderOrder = 50;
   group.add(labelSprite);
 
@@ -414,6 +632,7 @@ function makeAnimatedItem(
   return {
     group,
     mesh,
+    edgeLines,
     colorHex,
     innerGlowSprite,
     glowSprite,
@@ -422,7 +641,9 @@ function makeAnimatedItem(
     startPos,
     midPos,
     endPos,
-    arcHeight: (role === 'groupA' ? 0.55 : role === 'groupB' ? -0.55 : 0.35) * (0.7 + Math.random() * 0.5),
+    arcHeight:
+      (role === 'groupA' ? 0.55 : role === 'groupB' ? -0.55 : 0.35) *
+      (0.7 + Math.random() * 0.5),
     initialLabel,
     finalLabel,
     role,

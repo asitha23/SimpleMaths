@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MathQuestion, VISUAL_THEMES, VisualThemeId } from '../types/math';
 import { buildVisualPlan, updateSpriteLabel } from './visualBuilder';
@@ -23,50 +22,245 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+interface SlateTextureSet {
+  colorMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+}
+
 /**
- * Generates a rich dark charcoal-slate jewel backdrop (inspired by velvet/slate
- * gemstone photography) so brilliant-cut rubies, sapphires, emeralds, and gold
- * citrines show fiery internal reflections and crisp white facet flashes!
+ * Generates a coordinated PBR texture set (albedo, bump, roughness) for
+ * rugged dark black slate rock — matching macro gemstone photography where
+ * light glints off cleaved diagonal slate ridges and catches colored caustics.
  */
-function createStudioBackdropTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+function createSlateTextureSet(maxAnisotropy: number): SlateTextureSet {
+  const size = 512;
 
-  const grad = ctx.createRadialGradient(256, 230, 30, 256, 256, 390);
-  grad.addColorStop(0, '#1e2230');
-  grad.addColorStop(0.55, '#12151f');
-  grad.addColorStop(1, '#090b11');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cCtx = colorCanvas.getContext('2d')!;
 
-  // Subtle horizontal brushed slate grain
-  for (let y = 0; y < 512; y += 3) {
-    const alpha = 0.015 + Math.random() * 0.025;
-    ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-    ctx.fillRect(0, y, 512, 1.5);
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  // Base dark obsidian-slate tones
+  cCtx.fillStyle = '#0d1015';
+  cCtx.fillRect(0, 0, size, size);
+
+  bCtx.fillStyle = '#505050';
+  bCtx.fillRect(0, 0, size, size);
+
+  rCtx.fillStyle = '#c8c8c8'; // ~0.78 base roughness
+  rCtx.fillRect(0, 0, size, size);
+
+  // Seeded deterministic PRNG for consistent layered slate rock strata
+  let seed = 4219;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Diagonal slate cleavage shelves and fractures
+  const drawStrata = (
+    ctx: CanvasRenderingContext2D,
+    count: number,
+    styleFn: (v: number) => string,
+    minWidth: number,
+    maxWidth: number
+  ) => {
+    ctx.save();
+    for (let i = 0; i < count; i++) {
+      const yStart = rand() * size;
+      const slope = 42 + rand() * 56; // Diagonal rock grain like the reference photo
+      const h = minWidth + rand() * (maxWidth - minWidth);
+      const v = rand();
+
+      ctx.strokeStyle = styleFn(v);
+      ctx.lineWidth = h;
+      ctx.beginPath();
+      ctx.moveTo(-40, yStart);
+      const midX = size * (0.3 + rand() * 0.4);
+      const midY = yStart + slope * 0.5 + (rand() - 0.5) * 26;
+      ctx.quadraticCurveTo(midX, midY, size + 40, yStart + slope);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  // Layer 1: Broad cleaved slate plates
+  drawStrata(
+    cCtx,
+    65,
+    (v) => {
+      const lum = Math.round(14 + v * 20);
+      return `rgba(${lum}, ${lum + 2}, ${lum + 6}, 0.55)`;
+    },
+    10,
+    34
+  );
+  drawStrata(
+    bCtx,
+    65,
+    (v) => {
+      const lum = Math.round(45 + v * 165);
+      return `rgba(${lum}, ${lum}, ${lum}, 0.52)`;
+    },
+    8,
+    28
+  );
+  drawStrata(
+    rCtx,
+    65,
+    (v) => {
+      // Cleaved faces are smoother (lower roughness ~0.38), crevices rougher (~0.88)
+      const lum = Math.round(96 + v * 130);
+      return `rgba(${lum}, ${lum}, ${lum}, 0.5)`;
+    },
+    8,
+    26
+  );
+
+  // Layer 2: Crisp fractured slate ridges (catch sharp studio highlights)
+  drawStrata(
+    cCtx,
+    140,
+    (v) => {
+      const lum = v > 0.72 ? 42 : 8;
+      return `rgba(${lum}, ${lum + 2}, ${lum + 5}, 0.42)`;
+    },
+    1.5,
+    5.5
+  );
+  drawStrata(
+    bCtx,
+    140,
+    (v) => {
+      const lum = v > 0.55 ? 235 : 22;
+      return `rgba(${lum}, ${lum}, ${lum}, 0.48)`;
+    },
+    1.5,
+    4.5
+  );
+  drawStrata(
+    rCtx,
+    110,
+    (v) => {
+      const lum = v > 0.65 ? 85 : 230;
+      return `rgba(${lum}, ${lum}, ${lum}, 0.45)`;
+    },
+    1.5,
+    5
+  );
+
+  // Layer 3: Fine mineral grain & mica micro-flecks
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const w = 1 + rand() * 3.5;
+    const h = 1 + rand() * 2;
+    const bright = rand() > 0.82;
+    cCtx.fillStyle = bright
+      ? `rgba(75, 82, 96, ${0.14 + rand() * 0.18})`
+      : `rgba(4, 5, 8, ${0.2 + rand() * 0.25})`;
+    cCtx.fillRect(x, y, w, h);
+
+    bCtx.fillStyle = bright
+      ? `rgba(220, 220, 220, ${0.22 + rand() * 0.25})`
+      : `rgba(20, 20, 20, ${0.22 + rand() * 0.25})`;
+    bCtx.fillRect(x, y, w, h);
+
+    if (bright) {
+      rCtx.fillStyle = `rgba(70, 70, 70, 0.35)`;
+      rCtx.fillRect(x, y, w, h);
+    }
   }
 
-  // Soft warm ambient glow pools behind the gems
-  const blobs = [
-    { x: 140, y: 180, r: 150, color: 'rgba(220, 10, 45, 0.14)' },
-    { x: 380, y: 200, r: 150, color: 'rgba(10, 88, 255, 0.14)' },
-    { x: 256, y: 360, r: 160, color: 'rgba(245, 158, 11, 0.10)' },
-  ];
-  blobs.forEach((b) => {
-    const rg = ctx.createRadialGradient(b.x, b.y, 10, b.x, b.y, b.r);
-    rg.addColorStop(0, b.color);
-    rg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = rg;
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-    ctx.fill();
-  });
+  const anisotropy = Math.min(8, maxAnisotropy || 1);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const configureTex = (
+    canvas: HTMLCanvasElement,
+    isColor: boolean
+  ): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2.4, 1.7);
+    tex.anisotropy = anisotropy;
+    if (isColor) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  return {
+    colorMap: configureTex(colorCanvas, true),
+    bumpMap: configureTex(bumpCanvas, false),
+    roughnessMap: configureTex(roughCanvas, false),
+  };
+}
+
+/**
+ * Builds a high-contrast dark jewelry-studio lightbox environment map via
+ * PMREMGenerator so faceted rubies, sapphires, emeralds, and citrines show
+ * crisp pure-white crown softbox reflections and deep dramatic internal contrast.
+ */
+function createJewelStudioEnvironment(
+  renderer: THREE.WebGLRenderer
+): THREE.WebGLRenderTarget {
+  const pmremGenerator = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x050608);
+
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+
+  const addPanel = (
+    w: number,
+    h: number,
+    pos: [number, number, number],
+    lookAt: [number, number, number],
+    color: THREE.Color
+  ) => {
+    const geom = new THREE.PlaneGeometry(w, h);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+    envScene.add(mesh);
+    geometries.push(geom);
+    materials.push(mat);
+  };
+
+  // Primary overhead-front bright white softbox (creates crisp white upper-crown flashes!)
+  addPanel(9, 4.2, [0, 7.5, 5.5], [0, 0, 0], new THREE.Color(7.2, 7.2, 7.4));
+  // Secondary left-top key strip
+  addPanel(4.5, 2.2, [-7.5, 4.5, 4.0], [0, 0, 0], new THREE.Color(4.8, 4.9, 5.2));
+  // Crisp right rim strip
+  addPanel(4.0, 2.0, [7.8, 3.2, 3.5], [0, 0, 0], new THREE.Color(4.4, 4.6, 5.0));
+  // Subtle lower warm bounce so pavilion facets glow from within
+  addPanel(6.5, 2.2, [0, -6.5, 3.5], [0, 0, 0], new THREE.Color(1.9, 1.7, 1.75));
+  // Small rear pinpoint highlight for internal table sparkle
+  addPanel(2.4, 2.4, [2.2, 3.5, -7.5], [0, 0, 0], new THREE.Color(3.6, 3.6, 3.8));
+
+  const envRT = pmremGenerator.fromScene(envScene, 0.02);
+
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
+  pmremGenerator.dispose();
+
+  return envRT;
 }
 
 export const CrystalScene: React.FC<CrystalSceneProps> = ({
@@ -108,24 +302,27 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    // Physical studio environment map — gives glass real Fresnel reflections!
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    // High-contrast jewelry studio environment map — creates razor-sharp white
+    // crown facet reflections and rich internal ruby/sapphire/emerald depth!
+    const envRT = createJewelStudioEnvironment(renderer);
     scene.environment = envRT.texture;
-    roomEnv.dispose();
 
-    // Dark charcoal-slate backdrop using MeshStandardMaterial so real colored
-    // PointLights from the red/blue/green/yellow glass balls cast glowing pools!
-    const backdropTex = createStudioBackdropTexture();
+    // Rugged black slate rock backdrop with coordinated PBR color, bump & roughness
+    // maps so studio lights & colored gem PointLights glint off the cleaved rock ridges!
+    const slateTextures = createSlateTextureSet(
+      renderer.capabilities.getMaxAnisotropy()
+    );
     const backdropGeom = new THREE.PlaneGeometry(36, 24);
     const backdropMat = new THREE.MeshStandardMaterial({
-      map: backdropTex,
-      roughness: 0.78,
-      metalness: 0.12,
+      map: slateTextures.colorMap,
+      bumpMap: slateTextures.bumpMap,
+      bumpScale: 0.16,
+      roughnessMap: slateTextures.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.18,
     });
     const backdropMesh = new THREE.Mesh(backdropGeom, backdropMat);
-    backdropMesh.position.set(0, 0, -2.6);
+    backdropMesh.position.set(0, 0, -2.1);
     scene.add(backdropMesh);
 
     // Floating luminous bokeh orbs behind the crystals
@@ -263,7 +460,13 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
     });
     resizeObserver.observe(container);
 
-    // Smooth animation timeline (seconds)
+    // Smooth animation timeline (seconds) using THREE.Clock with delta capping
+    // and page visibility handling (per threejs-animation)
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const motionScale = prefersReducedMotion ? 0.25 : 1;
+
     const phase1End = 1.1; // Springy pop-in
     const phase2End = 2.25; // Graceful curved arc merge/separate/deal
     const stepInterval = Math.max(
@@ -272,16 +475,28 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
     );
     const phase3End = phase2End + plan.totalSteps * stepInterval + 0.5;
 
-    const startTime = performance.now();
+    const clock = new THREE.Clock();
+    let elapsed = 0;
     let lastPhase = 0;
     let completedFired = false;
     let rafId = 0;
+    const isFacetedTheme =
+      themeId === 'glass_crystals' || themeId === 'starry_gems';
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        // Flush accumulated delta when returning from background
+        clock.getDelta();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     setCaption(plan.captionSteps.phase1);
 
-    const animate = (now: number) => {
+    const animate = () => {
       rafId = requestAnimationFrame(animate);
-      const elapsed = (now - startTime) / 1000;
+      const delta = Math.min(clock.getDelta(), 0.05);
+      elapsed += delta;
 
       if (elapsed >= phase2End && lastPhase < 3) {
         lastPhase = 3;
@@ -291,16 +506,17 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
         setCaption(plan.captionSteps.phase2);
       }
 
-      // Gentle ambient sway so Fresnel reflections continuously shimmer across glass
-      const idleY = Math.sin(elapsed * 0.85) * 0.14;
-      const idleX = Math.cos(elapsed * 0.6) * 0.04;
+      // Gentle ambient sway so crown facets continuously catch white studio softbox glints
+      const idleY = Math.sin(elapsed * 0.85) * 0.14 * motionScale;
+      const idleX = Math.cos(elapsed * 0.6) * 0.04 * motionScale;
       rootGroup.rotation.y += (idleY + dragRotY - rootGroup.rotation.y) * 0.08;
       rootGroup.rotation.x += (idleX + dragRotX - rootGroup.rotation.x) * 0.08;
-      sparkles.rotation.y = elapsed * 0.07;
+      sparkles.rotation.y = elapsed * 0.07 * motionScale;
 
-      // Drift bokeh orbs softly behind the glass
+      // Drift bokeh orbs softly behind the gems
       bokehOrbs.forEach((b) => {
-        b.mesh.position.y = b.baseY + Math.sin(elapsed * b.speed + b.phase) * 0.45;
+        b.mesh.position.y =
+          b.baseY + Math.sin(elapsed * b.speed + b.phase) * 0.45 * motionScale;
       });
 
       plan.items.forEach((item, idx) => {
@@ -329,7 +545,8 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
           const eased = easeInOutCubic(t);
           item.group.position.lerpVectors(item.midPos, item.endPos, eased);
           // Graceful arc lift
-          item.group.position.y += Math.sin(eased * Math.PI) * item.arcHeight * 0.45;
+          item.group.position.y +=
+            Math.sin(eased * Math.PI) * item.arcHeight * 0.45;
           item.group.position.z += Math.sin(eased * Math.PI) * 0.35;
 
           if (item.role === 'removed') {
@@ -357,7 +574,12 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
             if (elapsed >= stepStart && !item.counted) {
               item.counted = true;
               item.countedAt = elapsed;
-              updateSpriteLabel(item.labelSprite, item.finalLabel, true);
+              updateSpriteLabel(
+                item.labelSprite,
+                item.finalLabel,
+                true,
+                item.colorHex
+              );
               onStepCount?.(item.stepIndex, plan.totalSteps);
             }
             if (item.counted) {
@@ -374,11 +596,20 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
                 item.group.scale.setScalar(1);
               }
 
-              // Expanding golden ring ripple
+              // Expanding golden ring ripple (oval for faceted gems)
               const haloMat = item.haloMesh.material as THREE.MeshBasicMaterial;
               if (dt < 0.65) {
                 const ht = dt / 0.65;
-                item.haloMesh.scale.setScalar(1 + ht * 0.9);
+                const scaleMult = 1 + ht * 0.9;
+                if (isFacetedTheme) {
+                  item.haloMesh.scale.set(
+                    1.22 * scaleMult,
+                    0.92 * scaleMult,
+                    1
+                  );
+                } else {
+                  item.haloMesh.scale.setScalar(scaleMult);
+                }
                 haloMat.opacity = (1 - ht) * 0.75;
               } else {
                 haloMat.opacity = 0;
@@ -387,35 +618,56 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
           }
 
           // Gentle zero-gravity floating bob
-          item.group.position.y += Math.sin(elapsed * 2.1 + idx * 0.65) * 0.055;
+          item.group.position.y +=
+            Math.sin(elapsed * 2.1 + idx * 0.65) * 0.05 * motionScale;
         }
 
-        // Gentle crystal spin + vibrant self-colored ruby/sapphire/emerald/yellow glow
-        const tiltY = Math.sin(elapsed * 0.95 + idx * 0.8) * 0.34;
-        const tiltX = Math.cos(elapsed * 0.72 + idx * 0.6) * 0.22;
-        const spinZ = elapsed * item.spinSpeed * 0.45;
-        item.mesh.rotation.set(tiltX, tiltY, spinZ);
+        // Jeweler's-loupe glint tilt: keep oval gemstones oriented horizontally
+        // like the photo while tilting smoothly so crown facets flash crisp white light!
+        if (isFacetedTheme) {
+          const glintYaw =
+            Math.sin(elapsed * 0.95 + idx * 0.85) * 0.36 * motionScale;
+          const glintPitch =
+            -0.12 + Math.cos(elapsed * 0.75 + idx * 0.6) * 0.22 * motionScale;
+          const glintRoll =
+            Math.sin(elapsed * 0.55 + idx * 0.7) * 0.06 * motionScale;
+          item.mesh.rotation.set(glintPitch, glintYaw, glintRoll);
+        } else {
+          const tiltY = Math.sin(elapsed * 0.95 + idx * 0.8) * 0.34 * motionScale;
+          const tiltX = Math.cos(elapsed * 0.72 + idx * 0.6) * 0.22 * motionScale;
+          const spinZ = elapsed * item.spinSpeed * 0.45 * motionScale;
+          item.mesh.rotation.set(tiltX, tiltY, spinZ);
+        }
 
         const mat = item.mesh.material as THREE.MeshPhysicalMaterial;
         const glowPulse = 0.5 + 0.5 * Math.sin(elapsed * 2.3 + idx * 0.9);
-        const boost = item.counted ? 0.28 : 0;
+        const boost = item.counted ? 0.08 : 0;
+        // Keep surface emissive subtle so physical transmission stays crystal-clear!
         mat.emissiveIntensity =
-          item.role === 'removed' ? 0.08 : 0.36 + glowPulse * 0.22 + boost;
+          item.role === 'removed' ? 0.03 : 0.06 + glowPulse * 0.06 + boost;
+
+        if (item.edgeLines) {
+          const edgeMat = item.edgeLines.material as THREE.LineBasicMaterial;
+          edgeMat.opacity =
+            item.role === 'removed'
+              ? 0.03
+              : 0.16 + glowPulse * 0.1 + (item.counted ? 0.12 : 0);
+        }
 
         const innerMat = item.innerGlowSprite.material as THREE.SpriteMaterial;
         innerMat.opacity =
           item.role === 'removed'
-            ? 0.05
-            : 0.38 + glowPulse * 0.22 + (item.counted ? 0.22 : 0);
+            ? 0.03
+            : 0.14 + glowPulse * 0.1 + (item.counted ? 0.12 : 0);
 
         const glowMat = item.glowSprite.material as THREE.SpriteMaterial;
         glowMat.opacity =
           item.role === 'removed'
-            ? 0.06
-            : 0.48 + glowPulse * 0.24 + (item.counted ? 0.22 : 0);
+            ? 0.05
+            : 0.44 + glowPulse * 0.22 + (item.counted ? 0.22 : 0);
       });
 
-      // Move each colored PointLight to follow the centroid of its matching glass balls!
+      // Move each colored PointLight to follow the centroid of its matching gemstones!
       colorLights.forEach(({ colorHex, light }, cIdx) => {
         let sx = 0;
         let sy = 0;
@@ -430,8 +682,8 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
           }
         });
         if (count > 0) {
-          light.position.set(sx / count, sy / count, sz / count + 0.65);
-          light.intensity = 7.5 + Math.sin(elapsed * 2.2 + cIdx) * 1.8;
+          light.position.set(sx / count, sy / count, sz / count + 0.55);
+          light.intensity = 8.2 + Math.sin(elapsed * 2.2 + cIdx) * 1.8;
         } else {
           light.intensity = 0;
         }
@@ -449,13 +701,14 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       domEl.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
 
       scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
           obj.geometry.dispose();
           if (Array.isArray(obj.material)) {
             obj.material.forEach((m) => m.dispose());
@@ -468,9 +721,10 @@ export const CrystalScene: React.FC<CrystalSceneProps> = ({
           mat.dispose();
         }
       });
-      backdropTex.dispose();
+      slateTextures.colorMap.dispose();
+      slateTextures.bumpMap.dispose();
+      slateTextures.roughnessMap.dispose();
       envRT.dispose();
-      pmremGenerator.dispose();
       sparkleGeom.dispose();
       sparkleMat.dispose();
       renderer.dispose();
