@@ -1,4 +1,12 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { MathQuestion, OPERATION_META } from '../types/math';
+
+interface NativeTtsPluginInterface {
+  speak(options: { text: string; rate?: number; pitch?: number }): Promise<void>;
+  stop(): Promise<void>;
+}
+
+const NativeTts = registerPlugin<NativeTtsPluginInterface>('NativeTts');
 
 class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -195,6 +203,16 @@ class AudioEngine {
 
   public speak(text: string): void {
     if (!this.ttsEnabled) return;
+
+    // On Android/iOS native (Capacitor), Android System WebView does not support
+    // window.speechSynthesis — use our built-in native Android TextToSpeech plugin!
+    if (Capacitor.isNativePlatform()) {
+      NativeTts.speak({ text, rate: 0.94, pitch: 1.02 }).catch(() => {
+        // Ignore native TTS errors if device has no TTS engine installed
+      });
+      return;
+    }
+
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
@@ -230,6 +248,10 @@ class AudioEngine {
   }
 
   public stopSpeech(): void {
+    if (Capacitor.isNativePlatform()) {
+      NativeTts.stop().catch(() => {});
+      return;
+    }
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
